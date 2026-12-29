@@ -177,12 +177,12 @@ export async function apply(ctx, config) {
   }
 
   // ── Per-session tracking ──────────────────────────────────────────────────
-  /** sessionKey → { lastActivity, shownLessons:Set } */
+  /** sessionKey → { lastActivity, shownLessons:Set, episodicInjected } */
   const sessions = new Map();
   function sessionState(sessionKey) {
     let state = sessions.get(sessionKey);
     if (!state) {
-      state = { lastActivity: 0, shownLessons: new Set(), idleConsolidatedAt: 0 };
+      state = { lastActivity: 0, shownLessons: new Set(), idleConsolidatedAt: 0, episodicInjected: false };
       sessions.set(sessionKey, state);
     }
     return state;
@@ -211,7 +211,17 @@ export async function apply(ctx, config) {
     const state = sessionState(sessionKey);
     const parts = [];
     try {
-      const perMessage = await context.buildPerMessageBlock({ messageText, shownLessons: state.shownLessons });
+      // KiroCrew cadence: episodic recall fires once per fresh session (the
+      // startup-adjacent first message); afterwards the agent recalls
+      // explicitly through memory_recall (turn_message.py:1356-1358).
+      const includeEpisodic = !state.episodicInjected;
+      // Per-message lessons top-up defaults to off, like
+      // memory.inject_lessons_per_turn (store_admission.py:50-51).
+      const includeLessons = (config.injectLessonsPerTurn ?? 'off') === 'enforce';
+      const perMessage = await context.buildPerMessageBlock({
+        messageText, shownLessons: state.shownLessons, includeEpisodic, includeLessons,
+      });
+      if (includeEpisodic) state.episodicInjected = true;
       if (perMessage) parts.push(perMessage);
       if (step === 1) {
         const pinnedBlock = pinned.render(sessionKey);
@@ -258,10 +268,16 @@ export async function apply(ctx, config) {
           .then((result) => { if (result?.result === 'ok') markStartupDirty(); })
           .catch((error) => warn(`prefs consolidation failed: ${error?.message ?? error}`));
       } else if (event.type === 'assistant/message') {
-        const text = extractText(event.data?.content);
-        if (text) {
+        const blocks = Array.isArray(event.data?.content) ? event.data.content : [];
+        const text = extractText(blocks);
+        // Tool names ride the assistant row, rendered as `[tools: a, b]` in
+        // the consolidation prompt (history_consolidation_span.py:207-221).
+        const tools = blocks
+          .filter((block) => block?.type === 'tool-call' && typeof block.name === 'string')
+          .map((block) => block.name);
+        if (text || tools.length > 0) {
           state.lastActivity = Date.now();
-          consolidator.appendMessage(sessionKey, { role: 'assistant', text, isHuman: false });
+          consolidator.appendMessage(sessionKey, { role: 'assistant', text, isHuman: false, tools });
         }
       }
     } catch (error) {

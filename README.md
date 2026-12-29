@@ -113,6 +113,8 @@ web composition.
         extractionInstructions: ""      # owner guidance for consolidation
         factOriginGate: enforce
         lessonOriginGate: enforce
+        kindRouting: enforce            # label call drops transient project.* state items
+        injectLessonsPerTurn: off       # enforce to top-up matching lessons on every message
         deferUnattendedConsolidation: false
         injectMemory: true
         injectLessons: true

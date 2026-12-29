@@ -78,6 +78,33 @@ rest. The table above is PARTIAL: a key you do not see may still exist, so
 update or delete only keys listed above and treat a missing key as unknown,
 not absent.]`;
 
+// ── kind routing (memory_kind_routing.py:307-415) ───────────────────────────
+// Before project.* writes, one small label call classifies each routed item
+// as fact / event / state; state items (transient work status) are dropped
+// and audited. Missing or unknown labels read as fact; a failed or timed-out
+// call skips the routed items for this pass without failing it.
+
+const LABEL_TIMEOUT_SECS = 120;
+const SAMPLE_VALUE_CHARS = 200;
+
+const ENFORCE_KIND_RULES = `Classify each item as exactly one of:
+- "fact": a durable statement about the project worth remembering (a decision, an outcome, a lasting property).
+- "event": something that happened at a point in time worth remembering (a release shipped, a bug fixed, a migration completed).
+- "state": transient work status that will be wrong soon (in progress, currently blocked, next step planned, PR open, CI running, branch checked out).`;
+
+function labelPrompt(items) {
+  const numbered = items.map((item, index) => {
+    const valueText = typeof item.value === 'string' ? item.value : JSON.stringify(item.value);
+    return `${index + 1}. key=${item.key}\n   value=${valueText.slice(0, SAMPLE_VALUE_CHARS)}`;
+  });
+  return `You label memory items. ${ENFORCE_KIND_RULES}
+
+Items:
+${numbered.join('\n')}
+
+Respond with ONLY a JSON array like [{"index":1,"kind":"fact"},...] with one entry per item, no markdown fences.`;
+}
+
 export class Consolidator {
   constructor({ db, semantic, episodic, lessons, files, embedder, log, config }) {
     this.db = db;
@@ -242,7 +269,7 @@ export class Consolidator {
         return CONSOLIDATION_EMPTY;
       }
 
-      const written = await this._applyResult(sessionKey, parsed, { includeHistory, span });
+      const written = await this._applyResult(sessionKey, parsed, { includeHistory, span, callLLM });
 
       // Advance offsets. Prefs path never touches the history marker
       // (history_consolidation_pass.py:1626-1628).
@@ -362,7 +389,45 @@ ${PERSON_FACTS_RULE}`);
 
   // ── Write-back (history_consolidation_memory.py) ─────────────────────────
 
-  async _applyResult(sessionKey, parsed, { includeHistory, span }) {
+  /**
+   * `_route_project_items` (memory_kind_routing.py:376-434): one small label
+   * call for the routed project.* items. Missing/unknown labels read as
+   * fact; a failed, malformed, or timed-out call skips ALL routed items for
+   * this pass (`without_routed`) instead of failing it. State items are
+   * dropped with a WORK_STATE audit row each.
+   */
+  async _routeProjectItems(routed, callLLM) {
+    if (routed.length === 0) return [];
+    if (!callLLM) return []; // no model available: skip routed items
+    try {
+      const label = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('label call timed out')), LABEL_TIMEOUT_SECS * 1000);
+        callLLM(labelPrompt(routed)).then(resolve, reject).finally(() => clearTimeout(timer));
+      });
+      const labels = parseJsonArrayAnswer(label);
+      const list = Array.isArray(labels) ? labels : [];
+      const allowed = [];
+      for (let index = 0; index < routed.length; index += 1) {
+        const entry = list.find((l) => Number(l?.index) === index + 1);
+        const kind = typeof entry?.kind === 'string' ? entry.kind.toLowerCase() : 'fact';
+        if (kind === 'state') {
+          logEvent(this.db, {
+            eventType: 'reject', memoryType: 'semantic', memoryKey: routed[index].key,
+            newValue: String(typeof routed[index].value === 'string' ? routed[index].value : JSON.stringify(routed[index].value)).slice(0, 200),
+            source: 'kind_routing',
+          });
+          continue;
+        }
+        allowed.push(routed[index]); // 'fact' | 'event' | unknown → write
+      }
+      return allowed;
+    } catch (error) {
+      this.log(`kind routing label call failed; skipping ${routed.length} project.* item(s) this pass: ${error?.message ?? error}`);
+      return [];
+    }
+  }
+
+  async _applyResult(sessionKey, parsed, { includeHistory, span, callLLM }) {
     const written = { history: false, semantic: 0, episodic: 0, lessons: 0, markdown: 0 };
 
     if (includeHistory && typeof parsed.history_entry === 'string' && parsed.history_entry.trim()) {
@@ -375,6 +440,11 @@ ${PERSON_FACTS_RULE}`);
     const seenKeys = new Set(this.db.prepare(
       `SELECT key FROM semantic_memory WHERE is_deleted = 0`,
     ).all().map((r) => r.key));
+
+    // Kind routing (memory_kind_routing.py:262-284): before writing, the
+    // project.* create/update items go through one label call; state items
+    // are dropped and audited.
+    const writable = [];
     for (const item of semanticItems) {
       if (!item || typeof item !== 'object') continue;
       const key = typeof item.key === 'string' ? item.key.trim() : '';
@@ -399,11 +469,19 @@ ${PERSON_FACTS_RULE}`);
       // span → pref.*/user.* writes and deletes are withheld entirely.
       const personKey = key.startsWith('pref.') || key.startsWith('user.');
       if (personKey && !span.hasHuman) continue;
-      const confidence = Number(item.confidence);
+      writable.push({ key, value, confidence: Number(item.confidence) });
+    }
+
+    const routed = (this.config.kindRouting ?? 'enforce') === 'enforce'
+      ? writable.filter((item) => item.key.startsWith('project.'))
+      : [];
+    const unrouted = writable.filter((item) => !routed.includes(item));
+    const routedAllowed = await this._routeProjectItems(routed, callLLM);
+
+    for (const item of [...unrouted, ...routedAllowed]) {
+      const confidence = Number.isFinite(item.confidence) ? item.confidence : 0.8;
       await this.semantic.setSemantic({
-        key, value,
-        confidence: Number.isFinite(confidence) ? confidence : 0.8,
-        source: SOURCES.CONSOLIDATION,
+        key: item.key, value: item.value, confidence, source: SOURCES.CONSOLIDATION,
       });
       written.semantic += 1;
     }
@@ -471,5 +549,18 @@ export function parseJsonAnswer(text) {
   const start = withoutFences.indexOf('{');
   const end = withoutFences.lastIndexOf('}');
   if (start < 0 || end <= start) throw new Error('no JSON object in answer');
+  return JSON.parse(withoutFences.slice(start, end + 1));
+}
+
+/** Parse the label call's JSON array answer, tolerating fences. */
+export function parseJsonArrayAnswer(text) {
+  const raw = String(text ?? '').trim();
+  const withoutFences = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/, '')
+    .trim();
+  const start = withoutFences.indexOf('[');
+  const end = withoutFences.lastIndexOf(']');
+  if (start < 0 || end <= start) throw new Error('no JSON array in answer');
   return JSON.parse(withoutFences.slice(start, end + 1));
 }

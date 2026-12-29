@@ -1,6 +1,6 @@
 {
   "name": "dsh-kirocrew-memory",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Six-layer persistent memory for DeepSeek Harness, reproduced from KiroCrew: preferences, projects, tiered daily history, semantic facts with confidence gating, episodic memories with time decay and MMR reranking, learned lessons with origin gates; two-path conversation consolidation, six-mode recall, per-message context injection, pinned memory, and an integrated sidebar management panel.",
   "license": "Apache-2.0",
   "keywords": [

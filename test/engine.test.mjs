@@ -320,7 +320,8 @@ await test('consolidator: 30-message trigger, prompt, gates, offsets', async () 
     episodic: [{ text: 'The team decided to migrate the repository to a pnpm monorepo layout today.', tags: ['decision'], importance: 0.8 }],
     lessons: [],
   });
-  const result = await consolidator.maybeConsolidate(sessionKey, async () => answer);
+  // The mock answers the label call separately from the consolidation call.
+  const result = await consolidator.maybeConsolidate(sessionKey, mockLLM(answer));
   assert.equal(result.result, 'ok');
   assert.equal(result.written.semantic, 2); // unseen delete withheld
   assert.equal(result.written.episodic, 1);
@@ -341,7 +342,7 @@ await test('consolidator: 30-message trigger, prompt, gates, offsets', async () 
     episodic: [],
     lessons: [{ rule: 'never commit secrets', category: 'tool', applies: 'always' }],
   });
-  const historyResult = await consolidator.consolidateIdle(sessionKey, async () => historyAnswer, Date.now() + 4 * 3_600_000);
+  const historyResult = await consolidator.consolidateIdle(sessionKey, mockLLM(historyAnswer), Date.now() + 4 * 3_600_000);
   assert.equal(historyResult.result, 'ok');
   const state2 = consolidator.messageCount(sessionKey);
   assert.equal(state2.historyOffset > 0, true);
@@ -365,17 +366,73 @@ await test('consolidator: fact origin gate withholds pref writes without human t
     episodic: [],
     lessons: [{ rule: 'always lint before pushing the gate repo', applies: 'always' }],
   });
-  const result = await consolidator.consolidate(sessionKey, async () => answer, { includeHistory: true, prefsFloor: 0 });
+  const result = await consolidator.consolidate(sessionKey, mockLLM(answer), { includeHistory: true, prefsFloor: 0 });
   assert.equal(result.result, 'ok');
   assert.equal(db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE key = ?').get('pref.gate_probe')?.c, 0); // withheld
   assert.equal(db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE key = ?').get('project.gate_status')?.c, 1); // allowed
-  const gated = db.prepare("SELECT value_json FROM semantic_memory WHERE key = 'lesson.' || hex(quote(?))").all();
-  void gated;
   const storedGate = db.prepare('SELECT value_json FROM semantic_memory WHERE value_json LIKE ?').all('%always lint before pushing the gate repo%');
   assert.ok(storedGate.length >= 1);
   assert.ok(storedGate.every((row) => JSON.parse(row.value_json).applies === 'on_topic'));
   safeRm(files.dir);
 });
+
+await test('consolidator: kind routing drops state items, skips routed on label failure', async () => {
+  const { semantic, episodic, lessons } = freshLayers();
+  const files = new MemoryFiles(mkdtempSync(join(tmpdir(), 'kirocrew-route-')), warn);
+  const consolidator = new Consolidator({ db, semantic, episodic, lessons, files, embedder, log: warn, config: {} });
+  const sessionKey = 'route-session';
+  for (let i = 0; i < 3; i += 1) {
+    consolidator.appendMessage(sessionKey, { role: 'user', text: `work item ${i}`, isHuman: true });
+  }
+  const answer = JSON.stringify({
+    semantic: [
+      { key: 'project.durable_decision', value: 'adopted sqlite for the store', confidence: 1.0 },
+      { key: 'project.current_status', value: 'PR #12 is open and CI is running', confidence: 1.0 },
+    ],
+    episodic: [],
+    lessons: [],
+  });
+
+  // 1. The label call reads the routing answer: item 2 is transient state.
+  let result = await consolidator.consolidate(sessionKey, mockLLM(answer), { includeHistory: true, prefsFloor: 0 });
+  assert.equal(result.result, 'ok');
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE key = ?').get('project.durable_decision')?.c, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE key = ?').get('project.current_status')?.c, 0);
+  const rejected = db.prepare("SELECT COUNT(*) c FROM memory_events WHERE memory_key = 'project.current_status' AND event_type = 'reject'").get()?.c ?? 0;
+  assert.equal(rejected, 1);
+
+  // 2. A label-call failure skips the routed items but still writes the rest.
+  db.prepare("DELETE FROM semantic_memory WHERE key = 'project.durable_decision'").run();
+  consolidator.appendMessage(sessionKey, { role: 'user', text: 'another work update', isHuman: true });
+  const failingLLM = async (prompt) => {
+    if (prompt.includes('You label memory items')) throw new Error('provider down');
+    return answer;
+  };
+  result = await consolidator.consolidate(sessionKey, failingLLM, { includeHistory: true, prefsFloor: 0 });
+  assert.equal(result.result, 'ok');
+  assert.equal(result.written.semantic, 0); // both project.* items are routed
+  // 3. kindRouting off writes everything.
+  const consolidator2 = new Consolidator({ db, semantic, episodic, lessons, files, embedder, log: warn, config: { kindRouting: 'off' } });
+  const sessionKey2 = 'route-off';
+  for (let i = 0; i < 3; i += 1) {
+    consolidator2.appendMessage(sessionKey2, { role: 'user', text: `off-path ${i}`, isHuman: true });
+  }
+  result = await consolidator2.consolidate(sessionKey2, async () => answer, { includeHistory: true, prefsFloor: 0 });
+  assert.equal(result.written.semantic, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE key = ?').get('project.current_status')?.c, 1);
+  safeRm(files.dir);
+});
+
+// A single callLLM mock serving both the consolidation call and the kind
+// routing label call (they are distinguished by the prompt text).
+function mockLLM(consolidationAnswer) {
+  return async (prompt) => {
+    if (prompt.includes('You label memory items')) {
+      return '[{"index":1,"kind":"fact"},{"index":2,"kind":"state"}]';
+    }
+    return consolidationAnswer;
+  };
+}
 
 await test('consolidation marker budget: 5 attempts then abandon', async () => {
   const { semantic, episodic, lessons } = freshLayers();

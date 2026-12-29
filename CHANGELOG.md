@@ -3,6 +3,29 @@
 All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.1] - 2026-12-29
+
+Parity alignment with KiroCrew's injection cadence and consolidation inputs.
+
+### Changed
+
+- **Per-message injections follow the KiroCrew cadence.** Episodic recall
+  now fires once per fresh session (the first message) instead of on every
+  message; afterwards the agent recalls explicitly through `memory_recall`
+  (KiroCrew `turn_message.py:1356-1358`). The per-message lessons top-up
+  now defaults to **off**, like `memory.inject_lessons_per_turn`; set
+  `injectLessonsPerTurn: enforce` in the patch config to turn it back on.
+- **Kind routing for `project.*` writes** (`kindRouting`, default
+  `enforce`): before consolidation writes, one small label call classifies
+  each `project.*` item as fact / event / state; transient work-state items
+  are dropped and audited (KiroCrew `memory_kind_routing.py`). A failed or
+  timed-out label call skips the routed items for that pass; set
+  `kindRouting: off` to write everything unfiltered.
+- **Consolidation transcript now records tool calls.** Assistant rows carry
+  the tools used (`[tools: …]` in the prompt), so the consolidator sees what
+  was done, not only what was said (KiroCrew
+  `history_consolidation_span.py:207-221`).
+
 ## [1.0.0] - 2026-12-29
 
 First release. A faithful reproduction of KiroCrew 0.19.0's persistent

@@ -118,15 +118,16 @@ export class ContextBuilder {
 
   /**
    * Per-message block (agent/pre-step): episodic recall for the entering
-   * user messages + per-turn lessons top-up. Empty string when nothing
-   * qualifies.
+   * user messages + per-turn lessons top-up, each behind its cadence flag
+   * (KiroCrew: episodic once per fresh session; per-turn lessons default
+   * off). Empty string when nothing qualifies.
    */
-  async buildPerMessageBlock({ messageText, shownLessons }) {
+  async buildPerMessageBlock({ messageText, shownLessons, includeEpisodic = true, includeLessons = true }) {
     const parts = [];
     const injectMemory = this.config.injectMemory ?? true;
     const injectLessons = this.config.injectLessons ?? true;
 
-    if (injectMemory && messageText) {
+    if (injectMemory && includeEpisodic && messageText) {
       const episodes = await this.episodic.searchEpisodic({ queryText: messageText, limit: 8, relevanceFilter: true });
       const body = this.episodic.renderEpisodicContext(episodes, EPISODIC_CONTEXT_CAP);
       if (body) {
@@ -135,7 +136,7 @@ export class ContextBuilder {
       }
     }
 
-    if (injectLessons && messageText) {
+    if (injectLessons && includeLessons && messageText) {
       const { lines } = this.lessons.turnLessons({ queryText: messageText, alreadyShown: shownLessons });
       if (lines.length > 0) {
         parts.push(`[Learned corrections — relevant to this message, not shown earlier in this session.
