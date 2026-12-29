@@ -26,6 +26,15 @@ bundled Qwen3-Embedding.
    `~/.dsh/kirocrew-memory/`)
 3. **Anywhere**: patch config `embedModelPath: 'D:\models\Qwen3-Embedding-0.6B-Q8_0.gguf'`
 
+The full-deployment plugin directory therefore looks like:
+
+```
+<pluginDir>/
+├── <plugin files as shipped>
+├── models/Qwen3-Embedding-0.6B-Q8_0.gguf
+└── runtime/node_modules/          # node-llama-cpp + platform binding
+```
+
 On the next activation the plugin finds the file, computes its sha256 as
 the vector-space identity, loads it through the llama.cpp runtime on first
 use, and semantic recall works.
@@ -36,13 +45,15 @@ The runtime (`node-llama-cpp@3.22.5` + its platform binding, prebuilt
 binaries, Node ≥ 20) is resolved in this order:
 
 1. Patch config `embeddingRuntimePath`
-2. `<dataDir>/runtime/node_modules/`
-3. The host's own module resolution
+2. `<pluginDir>/runtime/node_modules/` (deployment default)
+3. `<dataDir>/runtime/node_modules/`
+4. The host's own module resolution
 
 Provisioning for an air-gapped machine: on a networked machine run
 `npm i node-llama-cpp@3.22.5 --prefix <staging>`, then copy
 `<staging>/node_modules/node-llama-cpp` and
-`<staging>/node_modules/@node-llama-cpp` into `<dataDir>/runtime/node_modules/`.
+`<staging>/node_modules/@node-llama-cpp` (the platform binding only, e.g.
+`@node-llama-cpp/win-x64`) into `<pluginDir>/runtime/node_modules/`.
 
 If the runtime is missing while the model file is present, the plugin logs
 a single notice and uses lexical vectors — a provisioned model never

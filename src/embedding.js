@@ -29,6 +29,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 
 export const PRIORITY_INTERACTIVE = 0;
@@ -141,15 +142,23 @@ export class EmbeddingProvider {
       const { pathToFileURL } = await import('node:url');
       const { createRequire } = await import('node:module');
       const localRequire = createRequire(import.meta.url);
-      let runtimePath = null;
-      if (this.config.embeddingRuntimePath) runtimePath = this.config.embeddingRuntimePath;
-      if (!runtimePath && this.dataDir) runtimePath = join(this.dataDir, 'runtime', 'node_modules', 'node-llama-cpp');
-      let resolved;
-      try {
-        resolved = runtimePath ? localRequire.resolve(runtimePath) : localRequire.resolve('node-llama-cpp');
-      } catch {
-        throw new Error('runtime not found');
+      // Runtime resolution order (deployment default first): the
+      // `embeddingRuntimePath` config, the plugin's own
+      // `runtime/node_modules/`, the store's `runtime/node_modules/`, then
+      // the host's own resolution.
+      const candidates = [];
+      if (this.config.embeddingRuntimePath) candidates.push(this.config.embeddingRuntimePath);
+      if (this.pluginDir) candidates.push(join(this.pluginDir, 'runtime', 'node_modules', 'node-llama-cpp'));
+      if (this.dataDir) candidates.push(join(this.dataDir, 'runtime', 'node_modules', 'node-llama-cpp'));
+      candidates.push('node-llama-cpp');
+      let resolved = null;
+      for (const candidate of candidates) {
+        try {
+          resolved = localRequire.resolve(candidate);
+          break;
+        } catch { /* try next */ }
       }
+      if (!resolved) throw new Error('runtime not found');
       const nodeLlama = await import(pathToFileURL(resolved).href);
       const { getLlama } = nodeLlama;
       const llama = await getLlama({ build: 'never' });
