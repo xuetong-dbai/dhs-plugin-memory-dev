@@ -1,5 +1,7 @@
 # dsh-kirocrew-memory
 
+English | [中文](README.zh.md)
+
 A faithful reproduction of **KiroCrew 0.19.0's persistent memory system**
 ([kirodotdev/KiroCrew](https://github.com/kirodotdev/KiroCrew)) as a
 DeepSeek Harness plugin. The port was written from the source after a
