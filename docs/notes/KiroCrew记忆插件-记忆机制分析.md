@@ -2,7 +2,7 @@
 
 > 基于 KiroCrew 0.19.0 源码逐模块研读（2026-12-29 至 12-30），5 份转录规格存于插件仓库 `docs/research/`（每条结论带文件:行号）。
 > 本笔记是机制拆解 + 本插件的对等性结论。
-> 相关笔记：[[KiroCrew记忆插件-README]] · [[KiroCrew记忆插件-设计文档]] · [[KiroCrew记忆插件-特性介绍]]
+> 相关文档：[README](KiroCrew记忆插件-README.md) · [设计文档](KiroCrew记忆插件-设计文档.md) · [特性介绍](KiroCrew记忆插件-特性介绍.md)
 
 ---
 

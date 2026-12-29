@@ -1,8 +1,7 @@
 # KiroCrew 记忆插件 — 设计文档
 
-> 同步自仓库：`F:\code\kirocrew\dsh-kirocrew-memory`（commit `fd40162`，2026-12-30）。
-> **以仓库版本为准**，这里是副本。源码内所有常量均标注 KiroCrew 出处（文件:行号）；转录规格见仓库 `docs/research/`。
-> 相关笔记：[[KiroCrew记忆插件-README]] · [[KiroCrew记忆插件-记忆机制分析]] · [[KiroCrew记忆插件-特性介绍]]
+> 适用版本：v1.1.0（2026-12-30）。源码内所有常量均标注 KiroCrew 出处（文件:行号）；转录规格见 `docs/research/`。
+> 相关文档：[README](KiroCrew记忆插件-README.md) · [记忆机制分析](KiroCrew记忆插件-记忆机制分析.md) · [特性介绍](KiroCrew记忆插件-特性介绍.md)
 
 ---
 

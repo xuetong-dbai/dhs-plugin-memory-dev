@@ -1,8 +1,6 @@
-﻿# KiroCrew 记忆插件（dsh-kirocrew-memory）README
+# KiroCrew 记忆插件（dsh-kirocrew-memory）README
 
-> 同步自仓库：`F:\code\kirocrew\dsh-kirocrew-memory`（commit `fd40162`，2026-12-30）。
-> **以仓库版本为准**，这里是副本；仓库更新后需重新同步。
-> 相关笔记：[[KiroCrew记忆插件-设计文档]] · [[KiroCrew记忆插件-记忆机制分析]] · [[KiroCrew记忆插件-特性介绍]]
+> 适用版本：v1.1.0（2026-12-30）。相关文档：[设计文档](KiroCrew记忆插件-设计文档.md) · [记忆机制分析](KiroCrew记忆插件-记忆机制分析.md) · [特性介绍](KiroCrew记忆插件-特性介绍.md) · [dsh-mnemon 对比分析](KiroCrew记忆插件-vs-dsh-mnemon对比分析.md)
 
 ---
 
@@ -48,6 +46,6 @@
 
 ## 文档导航
 
-- [[KiroCrew记忆插件-设计文档]] — 架构、模块职责、DSH 集成点、数据布局、安全设计
-- [[KiroCrew记忆插件-记忆机制分析]] — KiroCrew 记忆体系机制拆解与对等性结论
-- [[KiroCrew记忆插件-特性介绍]] — 面向使用的特性清单：工具、面板、注入、配置
+- [设计文档](KiroCrew记忆插件-设计文档.md) — 架构、模块职责、DSH 集成点、数据布局、安全设计
+- [记忆机制分析](KiroCrew记忆插件-记忆机制分析.md) — KiroCrew 记忆体系机制拆解与对等性结论
+- [特性介绍](KiroCrew记忆插件-特性介绍.md) — 面向使用的特性清单：工具、面板、注入、配置

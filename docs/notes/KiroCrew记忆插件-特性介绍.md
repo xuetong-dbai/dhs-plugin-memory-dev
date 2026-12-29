@@ -1,7 +1,7 @@
 # KiroCrew 记忆插件 — 特性介绍
 
 > 面向使用者的特性清单。v1.1.0（2026-12-30），本机已按完整版部署（语义召回生效）。
-> 相关笔记：[[KiroCrew记忆插件-README]] · [[KiroCrew记忆插件-设计文档]] · [[KiroCrew记忆插件-记忆机制分析]]
+> 相关文档：[README](KiroCrew记忆插件-README.md) · [设计文档](KiroCrew记忆插件-设计文档.md) · [记忆机制分析](KiroCrew记忆插件-记忆机制分析.md)
 
 ---
 

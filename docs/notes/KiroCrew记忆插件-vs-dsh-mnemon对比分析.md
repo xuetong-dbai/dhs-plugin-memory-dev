@@ -1,8 +1,8 @@
-﻿# KiroCrew 记忆插件 vs dsh-mnemon — 对比分析
+# KiroCrew 记忆插件 vs dsh-mnemon — 对比分析
 
 > 分析日期：2026-12-30。对照对象：dsh-mnemon v1.0.10（源码级研读，未实机安装）与本文系列的主角 dsh-kirocrew-memory v1.1.0（本机实机运行）。
-> 依据：两份源码级附录 [[KiroCrew记忆插件-vs-dsh-mnemon-附录-核心机制分析]]、[[KiroCrew记忆插件-vs-dsh-mnemon-附录-生态与工程化]]（含 文件:行号 证据），及本插件仓库实测。
-> 相关笔记：[[KiroCrew记忆插件-README]] · [[KiroCrew记忆插件-设计文档]] · [[KiroCrew记忆插件-记忆机制分析]] · [[KiroCrew记忆插件-特性介绍]]
+> 依据：两份源码级附录 [附录-核心机制分析](KiroCrew记忆插件-vs-dsh-mnemon-附录-核心机制分析.md)、[附录-生态与工程化](KiroCrew记忆插件-vs-dsh-mnemon-附录-生态与工程化.md)（含 文件:行号 证据），及本插件仓库实测。
+> 相关文档：[README](KiroCrew记忆插件-README.md) · [设计文档](KiroCrew记忆插件-设计文档.md) · [记忆机制分析](KiroCrew记忆插件-记忆机制分析.md) · [特性介绍](KiroCrew记忆插件-特性介绍.md)
 
 ---
 
