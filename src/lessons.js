@@ -273,7 +273,7 @@ export class LessonLayer {
       this.db.prepare(
         'UPDATE semantic_memory SET embedding = ? WHERE key = ? AND value_json = ? AND is_deleted = 0',
       ).run(packVector(queryVec), key, JSON.stringify(value));
-      this.semantic._invalidate(key);
+      this.semantic.invalidate(key);
     }
     return { ok: true, outcome: LESSON_OUTCOMES.INSERTED, key };
   }
@@ -346,6 +346,19 @@ export class LessonLayer {
     }
     if (experienceNotice) parts.push(experienceNotice);
     return parts.join('\n\n');
+  }
+
+  recallLessons(queryText, repoScope = null) {
+    const terms = queryWords(queryText);
+    const ranked = [];
+    for (const row of this.lessonRows({ repoScope })) {
+      const words = queryWords(row.value.rule ?? '');
+      let hits = 0;
+      for (const term of terms) if (words.has(term)) hits++;
+      if (hits) ranked.push({ row, hits });
+    }
+    ranked.sort((a, b) => b.hits - a.hits || rankRow(a.row) - rankRow(b.row));
+    return ranked.map(({ row }) => row.display);
   }
 
   /**

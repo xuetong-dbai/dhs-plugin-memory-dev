@@ -221,7 +221,7 @@ export function mmrRerank(candidates, { lambda = MMR_LAMBDA, limit = 8, maxPool 
     }
     const [chosen] = remaining.splice(bestIdx, 1);
     picked.push(chosen);
-    selected.push(chosen);
+    selected.push(pool[chosen.idx]);
   }
   return selected;
 }

@@ -9,6 +9,7 @@
  */
 
 export function defineMemoryTools({ semantic, episodic, lessons, pinned, files, db, config, view, recall, context }) {
+  const readOnly = config?.writesEnabled === false;
   return [
     {
       name: 'memory_recall',
@@ -16,26 +17,29 @@ export function defineMemoryTools({ semantic, episodic, lessons, pinned, files, 
       parameters: {
         query: { type: 'string', required: true, description: 'What to search for, 1-2000 characters' },
         mode: { type: 'string', description: 'auto, words, meaning, exact, latest or browse; default auto' },
-        topK: { type: 'number', description: 'Maximum rows to return for explicit modes; default 8' },
+        repoScope: { type: 'string', description: 'Auto mode: include lessons for this relative project directory' },
+        topK: { type: 'number', description: 'Maximum rows for explicit modes (1-100, default 8)' },
       },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       async execute(args) {
+        const limit = args.topK ?? recall.ROW_LIMIT;
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100) return 'Error: topK must be an integer from 1 to 100';
         const mode = args.mode ?? 'auto';
         const query = String(args.query ?? '');
         if (!query.trim()) return 'Error: query is empty';
         switch (mode) {
           case 'words':
-            return recall.wordsSearch(view, query);
+            return recall.wordsSearch(view, query, limit);
           case 'meaning':
-            return recall.meaningSearch(view, query, semantic.embedder);
+            return recall.meaningSearch(view, query, semantic.embedder, limit);
           case 'exact':
-            return recall.exactSearch(view, query);
+            return recall.exactSearch(view, query, limit);
           case 'latest':
-            return recall.latestSearch(view, query);
+            return recall.latestSearch(view, query, limit);
           case 'browse':
-            return recall.browseSearch(view, query);
+            return recall.browseSearch(view, query, limit);
           case 'auto':
-            return recall.autoRecall(view, query, semantic.embedder);
+            return recall.autoRecall(view, query, semantic.embedder, undefined, args.repoScope);
           default:
             return `Error: unknown mode ${mode}; use auto, words, meaning, exact, latest or browse`;
         }
@@ -110,6 +114,7 @@ export function defineMemoryTools({ semantic, episodic, lessons, pinned, files, 
       },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       async execute(args) {
+        if (readOnly) return 'Error: memory writes disabled';
         const result = await semantic.setSemantic({
           key: args.key, value: args.value, confidence: 1.0, source: 'user_explicit',
         });
@@ -126,6 +131,7 @@ export function defineMemoryTools({ semantic, episodic, lessons, pinned, files, 
       },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       async execute(args) {
+        if (readOnly) return 'Error: memory writes disabled';
         const result = args.kind === 'episode'
           ? episodic.deleteEpisodic(args.id, { source: 'user_explicit' })
           : args.kind === 'lesson'
@@ -147,6 +153,7 @@ export function defineMemoryTools({ semantic, episodic, lessons, pinned, files, 
       },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       async execute(args) {
+        if (readOnly) return 'Error: memory writes disabled';
         const outcome = await lessons.writeLesson({
           rule: args.rule,
           negative: args.negative ?? null,
@@ -181,6 +188,7 @@ export function defineMemoryTools({ semantic, episodic, lessons, pinned, files, 
       },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       async execute(args, exec) {
+        if (readOnly && args.op !== 'list') return 'Error: memory writes disabled';
         const sessionKey = args.chat || exec.agent?.session?.id || 'global';
         if (args.op === 'list') {
           const pins = pinned.list(sessionKey);

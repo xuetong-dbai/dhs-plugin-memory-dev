@@ -21,7 +21,7 @@ import {
 } from './constants.js';
 import {
   recallScore, daysOldFrom, containsInjection, neutralizeFrame,
-  jaccard, tokenize, selectiveKeywords, nowIso,
+  mmrRerank, tokenize, selectiveKeywords, nowIso,
 } from './text.js';
 import { packVector, unpackVector, cosine as cosineVec, cosineBlob } from './embedding.js';
 import { logEvent } from './db.js';
@@ -260,7 +260,7 @@ export class EpisodicLayer {
       }
       // Stage 2: decay-adjusted score ranking then MMR diversity rerank.
       candidates.sort((a, b) => b.score - a.score);
-      candidates = mmrSelect(candidates, limit);
+      candidates = mmrRerank(candidates, { limit });
     } else {
       // Keyword fallback layer (episodic_search.py:402-413, fts5_episodic_search):
       // no cosine_sim, no relevance gate, newest first.
@@ -299,12 +299,16 @@ export class EpisodicLayer {
    * get_episodic_context (episodic_search.py:1016-1065): render numbered
    * lines within the 3000-char cap, per-entry 1500-char render cap.
    */
+  episodicLine(cand, index) {
+    const text = neutralizeFrame(cand.text.slice(0, EPISODIC_BLOCK_TEXT_CHARS));
+    return `${index + 1}. ${text}`;
+  }
+
   renderEpisodicContext(candidates, cap = EPISODIC_CONTEXT_CAP) {
     const lines = [];
     let total = 0;
     candidates.forEach((cand, index) => {
-      const text = neutralizeFrame(cand.text.slice(0, EPISODIC_BLOCK_TEXT_CHARS));
-      const line = `${index + 1}. ${text}`;
+      const line = this.episodicLine(cand, index);
       if (total + line.length > cap) return; // skip, keep shorter lower-ranked lines
       lines.push(line);
       total += line.length;
@@ -350,36 +354,6 @@ export class EpisodicLayer {
       this.db.prepare('DELETE FROM memory_fts WHERE path = ?').run(path);
     } catch { /* optional */ }
   }
-}
-
-/** MMR select over scored episodic candidates (Jaccard diversity, λ=0.6). */
-function mmrSelect(candidates, limit) {
-  if (candidates.length === 0) return [];
-  const maxScore = Math.max(...candidates.map((c) => c.score ?? 0));
-  const denom = maxScore > 0 ? maxScore : 1;
-  const lambda = 0.6;
-  const penalty = 1 - lambda;
-  const remaining = [...candidates];
-  const picked = [];
-  const out = [];
-  while (remaining.length > 0 && out.length < limit) {
-    let bestIdx = 0;
-    let bestVal = -Infinity;
-    for (let i = 0; i < remaining.length; i += 1) {
-      const cand = remaining[i];
-      let maxSim = 0;
-      for (const p of picked) {
-        const sim = jaccard(cand.tokens, p.tokens);
-        if (sim > maxSim) maxSim = sim;
-      }
-      const mmr = lambda * ((cand.score ?? 0) / denom) - penalty * maxSim;
-      if (mmr > bestVal) { bestVal = mmr; bestIdx = i; }
-    }
-    const [chosen] = remaining.splice(bestIdx, 1);
-    picked.push(chosen);
-    out.push(chosen);
-  }
-  return out;
 }
 
 export { cosineVec };

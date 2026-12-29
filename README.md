@@ -37,7 +37,7 @@ dsh-kirocrew-memory/
 │   ├── api.js              # /memory-api routes with the /api trust gate
 │   └── tools.js            # the 8 agent tools
 ├── client.js               # sidebar panel + management page (browser half)
-└── test/engine.test.mjs    # 28 engine tests (node test/engine.test.mjs)
+└── test/engine.test.mjs    # 29 engine tests (node test/engine.test.mjs)
 ```
 
 ## The six layers, reproduced
@@ -144,6 +144,11 @@ web composition.
 Consolidation model calls use the calling agent's provider/model by default;
 set `consolidationProvider`/`consolidationModel` to pin them.
 
+- `persistenceEnabled: false` stops transcript capture, session model storage and automatic consolidation. Manual writes remain available. Existing data stays in place and pending work can resume when re-enabled.
+- `writesEnabled: false` also disables tool and management writes, embedding backfill and history pruning. Both switches default to true.
+- After restart the idle sweep checks pending SQLite transcripts. A configured provider/model pair takes precedence over the model saved for that session. Legacy sessions without a saved model wait for activity in that session or a configured pair.
+- The five explicit `memory_recall` modes accept integer `topK` (1–100, default 8) within 16 KiB. Auto mode matches lesson terms, accepts optional `repoScope` for project lessons, and passes unused space to facts and then episodes.
+
 ## What is deliberately not ported
 
 - **Crew/member stores** (per-member SQLite silos, `memory_items` unified
@@ -157,11 +162,10 @@ set `consolidationProvider`/`consolidationModel` to pin them.
   lexical provider (same seam, same failure semantics) or any
   Ollama/OpenAI-compatible endpoint.
 
-Each is an `ADAPTED` note in the code; nothing else deviates.
-
 ## Verification
 
-- `node test/engine.test.mjs` — 28 tests over the ported algorithms
+- `node --test test/regression.test.mjs` checks consolidation, restart, write controls and recall with a temporary database and simulated host.
+- `node test/engine.test.mjs` — 29 tests over the ported algorithms
   (formulae, gates, dedup, decay, offsets, budgets) all pass.
 - Live check: `plugin_manager` reports `application: applied`; the eight
   tools resolve through `Tool.listTools`; the store and markdown tree are

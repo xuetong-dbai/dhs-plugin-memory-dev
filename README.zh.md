@@ -91,16 +91,20 @@ dsh-kirocrew-memory/
 
 整合的模型调用默认使用调用方 agent 的 provider/model，可用 `consolidationProvider`/`consolidationModel` 固定。
 
+- `persistenceEnabled: false` 停止采集对话、保存会话模型和自动归纳。手动写入仍可用。已有数据保留，重新开启后可继续整理。
+- `writesEnabled: false` 还会禁用工具和管理面板的写操作、向量补齐及历史清理。两个开关默认开启。
+- 重启后，空闲扫描会重新检查 SQLite 中待归纳的会话。优先使用同时配置的归纳提供商和模型，否则使用该会话记录的提供商和模型。旧会话缺少模型信息时，等待该会话再次活动或配置固定模型。
+- `memory_recall` 的五种显式模式接受整数 `topK`（1–100，默认 8），结果仍受 16 KiB 限制。自动模式按查询词匹配教训，可传 `repoScope` 加入指定项目的教训。未用预算依次留给事实和情景记忆。
+
 ## 有意不移植的部分
 
 - **Crew/member 多成员库**（每成员 SQLite silo、`memory_items` 统一表、V2 评审提案）——保留承载全部衰减/去重行为的 V1 谱系
 - **Dashboard 记忆 UI**（图谱/重复失败/dream）——由集成的侧边栏面板替代；审计流水为 `memory_events` 表
 - **本地 GGUF 自动下载**——部署确定性优先：模型文件按 DEPLOY.md 手工放置
 
-每处均为代码内 `ADAPTED` 注释，其余无偏离。
-
 ## 验证
 
+- `node --test test/regression.test.mjs` — 使用临时数据库和模拟宿主验证归纳、重启、写入开关与召回。
 - `node test/engine.test.mjs` — 29 项测试覆盖移植算法（公式/门控/去重/衰减/offset/预算），全部通过
 - 部署诊断：`node test/semantic.smoke.mjs` — 验证模型文件与运行时的语义嵌入端到端
 - 实机：`plugin_manager` 报告 `application: applied`；8 工具经 `Tool.listTools` 确认；语义召回实测跨语言余弦 0.796

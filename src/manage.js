@@ -151,6 +151,7 @@ export function createManagementFacade({
   }
 
   async function mutate(body) {
+    if (config?.writesEnabled === false) return { error: 'Memory writes disabled' };
     const action = body?.action;
     switch (action) {
       case 'setFact': {

@@ -87,7 +87,7 @@ export class ContextBuilder {
         const body = this.episodic.renderEpisodicContext(episodes, EPISODIC_CONTEXT_CAP);
         if (body) {
           memoryParts.push(this.episodic.wrapEpisodicBlock(body));
-          this.episodic.touchLastAccessed(episodes.map((e) => e.id));
+          if (this.config.writesEnabled !== false) this.episodic.touchLastAccessed(episodes.map((e) => e.id));
         }
       }
 
@@ -132,7 +132,7 @@ export class ContextBuilder {
       const body = this.episodic.renderEpisodicContext(episodes, EPISODIC_CONTEXT_CAP);
       if (body) {
         parts.push(this.episodic.wrapEpisodicBlock(body));
-        this.episodic.touchLastAccessed(episodes.map((e) => e.id));
+        if (this.config.writesEnabled !== false) this.episodic.touchLastAccessed(episodes.map((e) => e.id));
       }
     }
 

@@ -71,7 +71,7 @@ export class SemanticLayer {
     this._vectorBudgetBytes = 64 * 1024 * 1024;
   }
 
-  _invalidate(key) {
+  invalidate(key) {
     this._vectors.delete(key);
   }
 
@@ -171,7 +171,7 @@ export class SemanticLayer {
            ELSE NULL END`,
     );
     statement.run(key, valueJson, confidence, source, existing?.created_at ?? now, now, existing?.embedding ?? null);
-    this._invalidate(key);
+    this.invalidate(key);
     this._indexFts(`semantic:${key}`, `${key} ${this._getValueText(valueJson)}`);
     logEvent(this.db, {
       eventType: existing && !existing.is_deleted ? AUDIT_EVENTS.UPDATE : AUDIT_EVENTS.CREATE,
@@ -197,7 +197,7 @@ export class SemanticLayer {
         this.db.prepare(
           'UPDATE semantic_memory SET embedding = ? WHERE key = ? AND value_json = ? AND is_deleted = 0',
         ).run(packVector(vec), key, valueJson);
-        this._invalidate(key);
+        this.invalidate(key);
       }
     }
     await this._retireStaleEpisodic(key, valueJson);
@@ -281,6 +281,10 @@ export class SemanticLayer {
    * within a character cap, row window max(cap//15, 20).
    */
   renderSemanticContext(candidates, cap = SEMANTIC_CONTEXT_DEFAULT_CAP) {
+    return this.semanticLines(candidates, cap).join('\n');
+  }
+
+  semanticLines(candidates, cap) {
     const maxRows = Math.max(Math.floor(cap / 15), SEMANTIC_CONTEXT_MIN_ROWS);
     const lines = [];
     let total = 0;
@@ -294,7 +298,7 @@ export class SemanticLayer {
       lines.push(line);
       total += line.length;
     }
-    return lines.join('\n');
+    return lines;
   }
 
   wrapSemanticBlock(body, { header = SEMANTIC_BLOCK_HEADER, footer = SEMANTIC_BLOCK_FOOTER } = {}) {
@@ -355,7 +359,7 @@ export class SemanticLayer {
       : null;
     this.db.prepare('UPDATE semantic_memory SET is_deleted = 1, updated_at = ? WHERE key = ?')
       .run(nowIso(), key);
-    this._invalidate(key);
+    this.invalidate(key);
     this._indexFtsDelete(`semantic:${key}`);
     logEvent(this.db, {
       eventType: supersededBy ? AUDIT_EVENTS.CONFLICT_RETIRE : AUDIT_EVENTS.DELETE,

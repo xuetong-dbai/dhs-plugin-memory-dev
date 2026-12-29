@@ -108,7 +108,7 @@ export async function apply(ctx, config) {
     db, semantic, episodic, lessons, files, embedder, log: warn, config,
   });
   const pinned = new PinnedMemory({ db, semantic, episodic, lessons, log: warn });
-  const view = new recallModule.RecallView({ semantic, episodic });
+  const view = new recallModule.RecallView({ semantic, episodic, lessons });
   const context = new ContextBuilder({ semantic, episodic, lessons, files, pinned, config });
 
   // ── Session-start block: cached snapshot for the synchronous section ──────
@@ -134,7 +134,8 @@ export async function apply(ctx, config) {
   // meaningless, so they are cleared and re-embedded in a paced background
   // sweep. Records with no vector yet (first run, model still downloading)
   // join the same sweep.
-  void (async () => {
+  const vectorReady = (async () => {
+    if (config.writesEnabled === false) return;
     try {
       const identity = await embedder.spaceIdentity();
       const stored = metaGet(db, 'embed_space_identity');
@@ -153,12 +154,13 @@ export async function apply(ctx, config) {
 
   let backfillRunning = false;
   const backfillEmbeddings = async () => {
-    if (backfillRunning || !embedder.available) return;
+    if (config.writesEnabled === false || backfillRunning || !embedder.available) return;
     const pending = db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE embedding IS NULL AND is_deleted = 0').get()?.c ?? 0;
     const pendingEpi = db.prepare('SELECT COUNT(*) c FROM episodic_memories WHERE embedding IS NULL AND is_deleted = 0').get()?.c ?? 0;
     if (pending + pendingEpi === 0) return;
     backfillRunning = true;
     try {
+      await vectorReady;
       const embedBlobs = async () => {
         // Semantic rows embed `key + value`; episodic rows embed their text.
         const semRows = db.prepare(
@@ -167,8 +169,8 @@ export async function apply(ctx, config) {
         for (const row of semRows) {
           const vec = await embedder.tryEmbed(`${row.key} ${row.value_json}`, PRIORITY_BULK);
           if (vec) {
-            db.prepare('UPDATE semantic_memory SET embedding = ? WHERE key = ?')
-              .run(packVector(vec), row.key);
+            db.prepare('UPDATE semantic_memory SET embedding = ? WHERE key = ? AND value_json = ? AND is_deleted = 0 AND embedding IS NULL')
+              .run(packVector(vec), row.key, row.value_json);
             semantic.invalidate(row.key);
           }
         }
@@ -178,8 +180,8 @@ export async function apply(ctx, config) {
         for (const row of epiRows) {
           const vec = await embedder.tryEmbed(row.text, PRIORITY_BULK);
           if (vec) {
-            db.prepare('UPDATE episodic_memories SET embedding = ? WHERE id = ?')
-              .run(packVector(vec), row.id);
+            db.prepare('UPDATE episodic_memories SET embedding = ? WHERE id = ? AND text = ? AND is_deleted = 0 AND embedding IS NULL')
+              .run(packVector(vec), row.id, row.text);
             episodic.invalidateVectors();
           }
         }
@@ -187,13 +189,15 @@ export async function apply(ctx, config) {
         const leftEpi = db.prepare('SELECT COUNT(*) c FROM episodic_memories WHERE embedding IS NULL AND is_deleted = 0').get()?.c ?? 0;
         return left + leftEpi;
       };
+      let previous = pending + pendingEpi;
       let remaining = await embedBlobs();
       if (remaining > 0) log(`embedding backfill running; ${remaining} record(s) without vectors`);
-      while (remaining > 0) {
+      while (remaining > 0 && remaining < previous) {
+        previous = remaining;
         await new Promise((resolve) => setTimeout(resolve, 200)); // bulk duty pacing
         remaining = await embedBlobs();
       }
-      if (remaining === 0 && startupCache.dirty) markStartupDirty();
+      if (remaining === 0) markStartupDirty();
     } catch (error) {
       warn(`embedding backfill failed: ${error?.message ?? error}`);
     } finally {
@@ -228,14 +232,11 @@ export async function apply(ctx, config) {
   }
 
   // ── Model selection capture for consolidation LLM calls ───────────────────
-  let lastModelSelection = null;
-  if (config.consolidationProvider && config.consolidationModel) {
-    lastModelSelection = { provider: config.consolidationProvider, model: config.consolidationModel };
-  }
+  const enabled = config.persistenceEnabled !== false && config.writesEnabled !== false;
+  const fixedModel = config.consolidationProvider && config.consolidationModel
+    ? { provider: config.consolidationProvider, model: config.consolidationModel } : null;
 
-  async function callLLM(prompt) {
-    const selection = lastModelSelection;
-    if (!selection) throw new Error('no model selection captured yet for consolidation');
+  async function callLLM(selection, prompt) {
     let text = '';
     for await (const chunk of ctx.llm.stream({
       provider: selection.provider,
@@ -263,10 +264,36 @@ export async function apply(ctx, config) {
     return state;
   }
 
+  // Restore only sessions with pending transcripts. Never borrow another chat's provider.
+  if (enabled) {
+    const pending = db.prepare(
+      'SELECT session_key, MAX(created_at) AS latest FROM consolidation_messages GROUP BY session_key',
+    ).all();
+    for (const { session_key: key, latest } of pending) {
+      const state = sessionState(key);
+      state.lastActivity = Date.parse(latest);
+      const saved = metaGet(db, `consolidation_model:${key}`);
+      if (saved) {
+        try { state.model = JSON.parse(saved); }
+        catch { warn('Invalid saved consolidation model, waiting for session activity'); }
+      }
+    }
+  }
+
   // ── Per-message injection (agent/pre-step) ────────────────────────────────
   ctx.on('agent/pre-step', async ({ agent, turn, step, signal, modelSelection }, next) => {
-    if (modelSelection?.provider && modelSelection?.model) {
-      lastModelSelection = { provider: modelSelection.provider, model: modelSelection.model };
+    const sessionKey = String(agent.session?.id ?? 'global');
+    if (enabled && !fixedModel && modelSelection?.provider && modelSelection?.model) {
+      const state = sessionState(sessionKey);
+      const { provider, model } = modelSelection;
+      if (state.model?.provider !== provider || state.model?.model !== model) {
+        state.model = { provider, model };
+        try {
+          metaSet(db, `consolidation_model:${sessionKey}`, JSON.stringify(state.model));
+        } catch (error) {
+          warn(`could not save session model: ${error.message}`);
+        }
+      }
     }
     const decision = await next();
     if (decision.kind === 'reject' || signal.aborted) return decision;
@@ -282,7 +309,6 @@ export async function apply(ctx, config) {
       : '';
     if (!messageText.trim()) return decision;
 
-    const sessionKey = String(agent.session?.id ?? 'global');
     const state = sessionState(sessionKey);
     const parts = [];
     try {
@@ -327,6 +353,7 @@ export async function apply(ctx, config) {
   // ── Transcript buffer feed (session/event post-commit feed) ───────────────
   ctx.on('session/event', (session, event) => {
     try {
+      if (!enabled) return;
       const sessionKey = String(session.id);
       const state = sessionState(sessionKey);
       if (event.type === 'user/message') {
@@ -339,7 +366,9 @@ export async function apply(ctx, config) {
         // Prefs path: after each completed turn boundary the loop calls
         // maybe_consolidate; the nearest DSH analog is the user message itself
         // with the 30-message threshold check inside.
-        void consolidator.maybeConsolidate(sessionKey, callLLM)
+        const selection = fixedModel ?? state.model;
+        if (!selection) return;
+        void consolidator.maybeConsolidate(sessionKey, prompt => callLLM(selection, prompt))
           .then((result) => { if (result?.result === 'ok') markStartupDirty(); })
           .catch((error) => warn(`prefs consolidation failed: ${error?.message ?? error}`));
       } else if (event.type === 'assistant/message') {
@@ -370,13 +399,15 @@ export async function apply(ctx, config) {
   disposers.push(ctx.timer.interval(() => {
     const now = Date.now();
     for (const [sessionKey, state] of sessions) {
+      const selection = fixedModel ?? state.model;
+      if (!enabled || !selection?.provider || !selection?.model) continue;
       const idleMs = now - state.lastActivity;
       if (state.lastActivity === 0) continue;
       // 3h idle sweep (check_idle_sessions) at most once per hour per session.
       if (idleMs > (config.historyIdleHours ?? 3) * 3_600_000
         && now - state.idleConsolidatedAt > 3_600_000) {
         state.idleConsolidatedAt = now;
-        void consolidator.consolidateIdle(sessionKey, callLLM, now)
+        void consolidator.consolidateIdle(sessionKey, prompt => callLLM(selection, prompt), now)
           .then((result) => { if (result?.result === 'ok') markStartupDirty(); })
           .catch((error) => warn(`idle consolidation failed: ${error?.message ?? error}`));
       }
@@ -385,6 +416,7 @@ export async function apply(ctx, config) {
 
   let lastPruneDay = '';
   disposers.push(ctx.timer.interval(() => {
+    if (config.writesEnabled === false) return;
     const today = new Date().toISOString().slice(0, 10);
     if (lastPruneDay === today) return;
     lastPruneDay = today;
@@ -394,7 +426,7 @@ export async function apply(ctx, config) {
 
   // Embedding backfill sweep: paced, bulk-priority, only while rows lack vectors.
   disposers.push(ctx.timer.interval(() => {
-    void backfillEmbeddings();
+    return backfillEmbeddings();
   }, 30_000));
 
   // First build so new sessions see memory immediately after activation.

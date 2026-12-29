@@ -122,6 +122,7 @@ export class Consolidator {
   // ── Transcript buffer (ADAPTED; see db.js) ────────────────────────────────
 
   appendMessage(sessionKey, { role, text, isHuman = false, tools = [] }) {
+    if (!this._persistenceEnabled()) return;
     this.db.prepare(
       `INSERT INTO consolidation_messages (session_key, role, text, is_human, tools, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -167,13 +168,19 @@ export class Consolidator {
   /** maybe_consolidate → _threshold_pass (history_consolidation.py:809-961). */
   async maybeConsolidate(sessionKey, callLLM) {
     if (!this._persistenceEnabled()) return null;
-    const { total } = this.messageCount(sessionKey);
-    let floor = Number(metaGet(this.db, `prefs_consolidated:${sessionKey}`) ?? NaN);
-    if (!Number.isFinite(floor)) {
-      // Reseed: cover at most the last 120 rows on first observation.
-      floor = Math.max(0, total - Math.min(total, PREFS_RESEED_MAX_ROWS));
+    // seq is global and sparse. Only count this session's rows after the cursor.
+    const { historyOffset, prefsFloor } = this.messageCount(sessionKey);
+    let floor = Math.max(historyOffset, prefsFloor);
+    if (!prefsFloor) {
+      const previous = this.db.prepare(
+        'SELECT seq FROM consolidation_messages WHERE session_key = ? AND seq > ? ORDER BY seq DESC LIMIT 1 OFFSET ?',
+      ).get(sessionKey, floor, PREFS_RESEED_MAX_ROWS);
+      if (previous) floor = previous.seq;
     }
-    if (total - floor < PREFS_CONSOLIDATION_MESSAGE_THRESHOLD) return null;
+    const pending = this.db.prepare(
+      'SELECT COUNT(*) n FROM consolidation_messages WHERE session_key = ? AND seq > ?',
+    ).get(sessionKey, floor).n;
+    if (pending < PREFS_CONSOLIDATION_MESSAGE_THRESHOLD) return null;
     return this.consolidate(sessionKey, callLLM, { includeHistory: false, prefsFloor: floor });
   }
 
@@ -182,7 +189,7 @@ export class Consolidator {
     if (!this._persistenceEnabled()) return null;
     const idleHours = Number(this.config.historyIdleHours ?? HISTORY_IDLE_HOURS_DEFAULT);
     const state = this.messageCount(sessionKey);
-    if (state.total <= state.historyOffset) return null;
+    if (state.maxSeq <= state.historyOffset) return null;
     const lastActivity = this._lastActivity(sessionKey);
     if (lastActivity && now - lastActivity < idleHours * 3_600_000) return null;
     return this.consolidate(sessionKey, callLLM, { includeHistory: true, prefsFloor: state.prefsFloor });
@@ -191,7 +198,7 @@ export class Consolidator {
   /** consolidate_session end hook (history_consolidation.py:1252-1278). */
   async consolidateSessionEnd(sessionKey, callLLM) {
     const state = this.messageCount(sessionKey);
-    if (state.total <= state.historyOffset) return null;
+    if (state.maxSeq <= state.historyOffset) return null;
     return this.consolidate(sessionKey, callLLM, { includeHistory: true, prefsFloor: state.prefsFloor });
   }
 
@@ -214,11 +221,12 @@ export class Consolidator {
    * includeHistory=false is the prefs-only path.
    */
   async consolidate(sessionKey, callLLM, { includeHistory, prefsFloor = 0 }) {
+    if (!this._persistenceEnabled()) return null;
     if (this._busy.has(sessionKey)) return CONSOLIDATION_BUSY;
     this._busy.add(sessionKey);
     try {
       const offset = includeHistory
-        ? Number(metaGet(this.db, `consolidation_marker:${sessionKey}`) ?? 0)
+        ? this.messageCount(sessionKey).historyOffset
         : prefsFloor;
 
       // Durable retry budget (consolidation_marker_keys.py; 5 attempts).

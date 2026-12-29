@@ -3,6 +3,21 @@
 All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.1] - 2026-12-30
+
+### Fixed
+
+- Count pending messages by session and cursor after pruning. Restore idle
+  work on restart and isolate model selection across sessions.
+- Honor persistence and write controls. Prevent stale backfill results
+  from overwriting updated embeddings and invalidate vector caches correctly.
+- Rank matching lessons in auto recall and redistribute unused context space.
+  Share bounded MMR reranking and honor topK in all five explicit modes.
+
+### Added
+
+- Eight regression tests using temporary databases and a simulated host.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
