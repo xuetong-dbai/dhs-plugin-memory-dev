@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "title": "KiroCrew 记忆",
+    "description": "完整复现 KiroCrew 六层持久记忆：偏好（preferences）、项目（projects）、分层衰减的每日历史、带置信度门控的语义事实、带时间衰减与 MMR 重排的情景记忆、带来源门控的习得教训。自动整合对话、向每个会话注入记忆上下文，提供 recall / learn / 记忆管理等工具，并在侧边栏新增「记忆」面板用于审核与维护全部记忆产物。",
+    "detail": "docs/DETAIL.md"
+  },
+  "tools": {
+    "memory_recall": "以 words/meaning/exact/latest/browse/auto 模式在语义、情景与教训层中检索长期记忆。",
+    "memory_list": "列出已存的记忆键与记录，附带召回统计、前缀浏览与分页。",
+    "memory_get": "读取一条记忆记录的完整值与元数据。",
+    "memory_write": "写入或更新一条语义事实并指定置信度；用户显式写入永远优先。",
+    "memory_forget": "遗忘一条记忆记录；在保留窗口内可恢复。",
+    "learn_add": "保存一条习得纠正（教训），它将覆盖默认行为；用户亲授的教训永不折叠。",
+    "pinned_memory": "固定或取消固定记忆，使其始终出现在本会话代理面前；传入 worker 会话可固定到它。",
+    "memory_stats": "报告记忆库统计：各层数量、字符预算、衰减设置。"
+  }
+}

@@ -1,0 +1,4 @@
+- insert:
+    - id: kirocrew-memory
+      name: dsh-kirocrew-memory
+      config: {}

@@ -1,0 +1,42 @@
+{
+  "name": "dsh-kirocrew-memory",
+  "version": "1.0.0",
+  "description": "Six-layer persistent memory for DeepSeek Harness, reproduced from KiroCrew: preferences, projects, tiered daily history, semantic facts with confidence gating, episodic memories with time decay and MMR reranking, learned lessons with origin gates; two-path conversation consolidation, six-mode recall, per-message context injection, pinned memory, and an integrated sidebar management panel.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "memory",
+    "kirocrew",
+    "agent"
+  ],
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src/*.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

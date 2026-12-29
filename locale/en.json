@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "title": "KiroCrew memory",
+    "description": "Six-layer persistent memory reproduced from KiroCrew: preferences, projects, tiered daily history, semantic facts with confidence gating, episodic memories with time decay and MMR reranking, learned lessons with origin gates. Consolidates conversations, injects memory context into every session, exposes recall, learn and memory management tools, and adds a Memory panel to the sidebar for reviewing and maintaining every stored artifact.",
+    "detail": "docs/DETAIL.md"
+  },
+  "tools": {
+    "memory_recall": "Search long-term memory across semantic, episodic and lesson layers with words/meaning/exact/latest/browse/auto modes.",
+    "memory_list": "List stored memory keys and records with recall statistics, prefix browsing and paging.",
+    "memory_get": "Read one stored memory record's full value and metadata.",
+    "memory_write": "Write or update one semantic fact with an explicit confidence; user-explicit writes always win.",
+    "memory_forget": "Forget one memory record; it can be restored until its retention window ends.",
+    "learn_add": "Save a learned correction (lesson) that overrides default behavior; user-taught lessons are never folded.",
+    "pinned_memory": "Pin or unpin memories so they stay in front of this chat's agent; pass a worker chat to pin onto it.",
+    "memory_stats": "Report memory store statistics: layer counts, character budgets, decay settings."
+  }
+}
