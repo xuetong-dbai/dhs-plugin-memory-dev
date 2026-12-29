@@ -1,104 +1,197 @@
 /**
- * Embedding provider abstraction — port of KiroCrew's `embed_fn` seam
- * (vector_memory_runtime/embedding.py).
+ * Embedding layer — two modes, mirroring KiroCrew's model discipline with a
+ * deployment-shaped seam:
  *
- * Providers (config `embedding.provider`):
- * - "local"   (default) deterministic feature-hashed TF embedding; a DSH host
- *   plugin cannot ship the vendored Qwen3 GGUF model, so the in-process
- *   provider is a stable hashed lexical vector space. Same discipline:
- *   L2-normalized, fixed dim, fail → null and the store degrades to
- *   keyword-only until vectors exist.
- * - "ollama"  POST {ollama_url}/api/embeddings {model, prompt} — the
- *   `ollama_http` provider of KiroCrew (memory.ollama_url / ollama_model).
- * - "openai"  POST {baseUrl}/embeddings with Bearer auth — any
- *   OpenAI-compatible embedding endpoint.
+ * - **semantic** (full deployment: the plugin package plus ONE model file):
+ *   llama.cpp in-process via a deployable `node-llama-cpp` runtime running
+ *   the fixed multilingual **Qwen3-Embedding-0.6B** GGUF (dim 1024) — the
+ *   same model KiroCrew ships. Enables `meaning` recall, cross-language
+ *   queries and semantic dedup; text never leaves the machine.
+ * - **lexical** (lightweight deployment: package only): deterministic
+ *   feature-hashed TF vectors — zero dependencies, lexical-level cosine.
+ *   `meaning`/cross-language degrade; every other behavior is identical.
+ *
+ * The mode is decided purely by the model file's presence at startup:
+ *   1. `embedModelPath` config (absolute path; KiroCrew `embed_model_path`)
+ *   2. `<pluginDir>/models/Qwen3-Embedding-0.6B-Q8_0.gguf` (drop-in next to
+ *      the plugin — the deployment default)
+ *   3. `<dataDir>/models/Qwen3-Embedding-0.6B-Q8_0.gguf` (store-local copy)
+ * No downloads, no provider switching: provisioning = placing one file.
+ *
+ * If the model file exists but the runtime cannot load, the layer falls
+ * back to lexical with a single logged notice — a provisioned model never
+ * degrades recall below the lightweight baseline.
  *
  * Vectors cross the SQLite boundary as little-endian float32 blobs
  * (episodic_write.py:296-308): Buffer, length = dim*4.
  */
 
 import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import os from 'node:os';
 
 export const PRIORITY_INTERACTIVE = 0;
 export const PRIORITY_NORMAL = 1;
 export const PRIORITY_BULK = 2;
 
-const PROBE_TEXT = '_kirocrew_embed_probe';
+/** The one model this plugin binds to, exactly like KiroCrew's default. */
+export const EMBEDDING_MODEL = {
+  file: 'Qwen3-Embedding-0.6B-Q8_0.gguf',
+  source: 'https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf',
+  dim: 1024,
+};
 
 export class EmbeddingProvider {
-  constructor(config, log) {
+  constructor(config, log, dataDir, pluginDir) {
     this.config = config ?? {};
     this.log = log ?? (() => {});
     this.dim = Math.max(64, Math.floor(this.config.embeddingDim ?? 1024));
-    this.provider = this.config.embeddingProvider ?? 'local';
-    this.rebindCooldownSecs = 30.0;   // vector_memory.py:703
-    this._lastFailedAt = 0;
-    this._model = this.config.embeddingModel ?? '';
+    this.dataDir = dataDir ?? null;
+    this.pluginDir = pluginDir ?? null;
+    // builtin runtime state
+    this._runtime = null;
+    this._runtimeLoading = null;
+    this._lastUseAt = 0;
+    this._idleTimer = null;
+    this._identity = null;      // model file sha256 (vector space identity)
+    this._mode = null;          // resolved once: 'semantic' | 'lexical'
+    this._runtimeNoticeLogged = false;
   }
 
-  /** Whether this provider can embed at all. */
+  /** Resolved embedding mode: 'semantic' when the model file is deployed. */
+  get mode() {
+    if (this._mode === null) this._mode = this.modelFile ? 'semantic' : 'lexical';
+    return this._mode;
+  }
+
+  /** Always true: lexical is the always-available baseline. */
   get available() {
-    if (this.provider === 'local') return true;
-    if (this.provider === 'ollama') return Boolean(this.config.ollamaModel || this._model);
-    if (this.provider === 'openai') return Boolean(this.config.openaiBaseUrl || this.config.openaiModel);
-    return false;
+    return true;
+  }
+
+  /**
+   * The deployed model file, or null in lightweight deployment.
+   * Search order: embedModelPath → <pluginDir>/models/ → <dataDir>/models/.
+   */
+  get modelFile() {
+    if (this.config.embedModelPath) return this.config.embedModelPath;
+    const file = this.config.embedModelFile ?? EMBEDDING_MODEL.file;
+    for (const base of [this.pluginDir, this.dataDir]) {
+      if (!base) continue;
+      const path = join(base, 'models', file);
+      if (existsSync(path) && statSync(path).size > 1024 * 1024) return path;
+    }
+    return null;
+  }
+
+  /** Vector space identity: the model file's sha256 (KiroCrew embed_model_stamp). */
+  async spaceIdentity() {
+    if (this.mode !== 'semantic') return `lexical:${this.dim}`;
+    if (this._identity) return this._identity;
+    const file = this.modelFile;
+    if (!file) return null;
+    this._identity = await new Promise((resolve, reject) => {
+      const hash = createHash('sha256');
+      const stream = createReadStream(file);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('end', () => resolve(hash.digest('hex')));
+      stream.on('error', reject);
+    });
+    return this._identity;
   }
 
   /** try_embed port (embedding.py:78-212): any failure → null, never throws. */
   async tryEmbed(text, priority = PRIORITY_NORMAL) {
     try {
-      const vec = await this._embed(text, priority);
-      if (!vec || vec.length === 0) return null;
+      if (this.mode === 'lexical') return this._embedLexical(text);
+      const vec = await this._embedSemantic(text);
+      if (!vec || vec.length === 0) return this._embedLexical(text);
       const unit = l2Normalize(vec);
       if (!unit) return null;
       return unit;
     } catch (error) {
-      this._lastFailedAt = Date.now();
-      this.log(`embedding failed (${this.provider}): ${error?.message ?? error}`);
+      const message = String(error?.message ?? error);
+      if (message.includes('runtime not found') || message.includes('failed to load')) {
+        if (!this._runtimeNoticeLogged) {
+          this._runtimeNoticeLogged = true;
+          this.log(`semantic embedding unavailable (${message}); falling back to lexical vectors — deploy the runtime per docs/DEPLOY.md to enable semantic recall`);
+        }
+        this._mode = 'lexical'; // stop retrying the runtime this session
+        return this._embedLexical(text);
+      }
+      this.log(`embedding failed (${this.mode}): ${message}`);
       return null;
     }
   }
 
-  async _embed(text, priority) {
-    switch (this.provider) {
-      case 'local':
-        return localHashEmbed(text, this.dim);
-      case 'ollama':
-        return this._embedHttp({
-          url: `${(this.config.ollamaUrl ?? 'http://127.0.0.1:11434').replace(/\/$/, '')}/api/embeddings`,
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model: this.config.ollamaModel || this._model, prompt: text }),
-        });
-      case 'openai':
-        return this._embedHttp({
-          url: `${(this.config.openaiBaseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '')}/embeddings`,
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(this.config.openaiApiKey ? { authorization: `Bearer ${this.config.openaiApiKey}` } : {}),
-          },
-          body: JSON.stringify({ model: this.config.openaiModel, input: text, dimensions: this.dim }),
-        });
-      default:
-        return null;
+  // ── semantic mode: llama.cpp over the deployed Qwen3 GGUF ─────────────────
+
+  async _embedSemantic(text) {
+    const runtime = await this._loadRuntime();
+    this._lastUseAt = Date.now();
+    const embedding = await runtime.context.getEmbeddingFor(text);
+    return Array.from(embedding.vector);
+  }
+
+  async _loadRuntime() {
+    if (this._runtime) return this._runtime;
+    if (this._runtimeLoading) return this._runtimeLoading;
+    this._runtimeLoading = (async () => {
+      const { pathToFileURL } = await import('node:url');
+      const { createRequire } = await import('node:module');
+      const localRequire = createRequire(import.meta.url);
+      let runtimePath = null;
+      if (this.config.embeddingRuntimePath) runtimePath = this.config.embeddingRuntimePath;
+      if (!runtimePath && this.dataDir) runtimePath = join(this.dataDir, 'runtime', 'node_modules', 'node-llama-cpp');
+      let resolved;
+      try {
+        resolved = runtimePath ? localRequire.resolve(runtimePath) : localRequire.resolve('node-llama-cpp');
+      } catch {
+        throw new Error('runtime not found');
+      }
+      const nodeLlama = await import(pathToFileURL(resolved).href);
+      const { getLlama } = nodeLlama;
+      const llama = await getLlama({ build: 'never' });
+      const model = await llama.loadModel({ modelPath: this.modelFile });
+      const context = await model.createEmbeddingContext();
+      if (model.embeddingDimension) this.dim = model.embeddingDimension;
+      this._runtime = { model, context };
+      this._lastUseAt = Date.now();
+      this._scheduleIdleEvict();
+      this.log(`semantic embedding ready: ${EMBEDDING_MODEL.file} (dim ${this.dim})`);
+      return this._runtime;
+    })();
+    try {
+      return await this._runtimeLoading;
+    } catch (error) {
+      this._runtime = null;
+      throw error;
+    } finally {
+      this._runtimeLoading = null;
     }
   }
 
-  async _embedHttp(request) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30_000);
-    try {
-      const response = await fetch(request.url, { ...request, signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      const vec = data?.embedding ?? data?.data?.[0]?.embedding;
-      if (!Array.isArray(vec) || vec.length === 0) throw new Error('no embedding in response');
-      this.dim = vec.length;
-      return vec;
-    } finally {
-      clearTimeout(timeout);
-    }
+  _scheduleIdleEvict() {
+    if (this._idleTimer) return;
+    // KiroCrew memory.embedding_idle_evict_secs "auto": 600s on machines
+    // with up to 16 GiB, else 3600s; 0 keeps the model resident.
+    const auto = (os.totalmem?.() ?? 8 * 1024 ** 3) <= 16 * 1024 ** 3 ? 600 : 3600;
+    const secs = Number(this.config.embeddingIdleEvictSecs ?? auto);
+    if (!Number.isFinite(secs) || secs <= 0) return;
+    this._idleTimer = setInterval(() => {
+      if (this._runtime && Date.now() - this._lastUseAt > secs * 1000) {
+        this._runtime = null; // release the model weights
+        this.log('embedding model unloaded after idle');
+      }
+    }, 60_000);
+    if (typeof this._idleTimer.unref === 'function') this._idleTimer.unref();
+  }
+
+  // ── lexical mode: deterministic hashed TF vectors (lightweight baseline) ──
+
+  _embedLexical(text) {
+    return localHashEmbed(text, this.dim);
   }
 }
 

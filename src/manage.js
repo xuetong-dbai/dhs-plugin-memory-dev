@@ -34,7 +34,7 @@ export function createManagementFacade({
         pinned: PINNED_HARD_CHARS, episodicMax: episodic.episodicMax,
         historyMaxDays: config.historyMaxDays ?? HISTORY_MAX_DAYS_DEFAULT,
       },
-      embedding: { provider: semantic.embedder.provider, dim: semantic.embedder.dim, available: semantic.embedder.available },
+      embedding: { mode: semantic.embedder.mode, dim: semantic.embedder.dim, modelFile: semantic.embedder.mode === 'semantic' ? semantic.embedder.modelFile : null },
       decayRate: episodic.decayRateFor('[]'),
       consolidation: {
         lastMarkers: db.prepare(

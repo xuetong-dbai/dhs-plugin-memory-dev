@@ -56,6 +56,11 @@ export class EpisodicLayer {
     this.decayRates = clean;
   }
 
+  /** Drop the resident matrix (model/space change or bulk vector update). */
+  invalidateVectors() {
+    this._matrix = null;
+  }
+
   /** decay_rule_for (episodic_search.py:1098-1120): multi-tag takes the slowest rate. */
   decayRateFor(tagsJson) {
     let tags = [];

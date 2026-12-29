@@ -26,6 +26,7 @@ import { join } from 'node:path';
 
 import { openDatabase, metaGet, metaSet } from './db.js';
 import { EmbeddingProvider, PRIORITY_BULK } from './embedding.js';
+import { packVector } from './embedding.js';
 import { SemanticLayer } from './semantic.js';
 import { EpisodicLayer } from './episodic.js';
 import { LessonLayer } from './lessons.js';
@@ -93,7 +94,8 @@ export async function apply(ctx, config) {
     ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'kirocrew-memory');
 
   const db = openDatabase(dataDir, log);
-  const embedder = new EmbeddingProvider(config, warn);
+  const pluginDir = decodeURIComponent(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  const embedder = new EmbeddingProvider(config, warn, dataDir, pluginDir);
   const semantic = new SemanticLayer({ db, embedder, log: warn });
   if (Array.isArray(config.semanticKeys)) {
     semantic.prefixes = ['pref.*', 'project.*', 'user.*', 'lesson.*', ...config.semanticKeys];
@@ -125,6 +127,79 @@ export async function apply(ctx, config) {
     }
   }
   const markStartupDirty = () => { startupCache.dirty = true; };
+
+  // ── Vector space reconciliation + backfill (KiroCrew's
+  // reconcile_embedding_space + backfill_missing_embeddings) ────────────────
+  // A model (file) change means a new vector space: stored vectors become
+  // meaningless, so they are cleared and re-embedded in a paced background
+  // sweep. Records with no vector yet (first run, model still downloading)
+  // join the same sweep.
+  void (async () => {
+    try {
+      const identity = await embedder.spaceIdentity();
+      const stored = metaGet(db, 'embed_space_identity');
+      if (stored && stored !== identity) {
+        db.prepare('UPDATE semantic_memory SET embedding = NULL').run();
+        db.prepare('UPDATE episodic_memories SET embedding = NULL').run();
+        semantic.clearVectorCache();
+        episodic.invalidateVectors();
+        warn(`embedding model changed (${stored.slice(0, 8)}… → ${identity.slice(0, 8)}…); stored vectors cleared for re-embedding`);
+      }
+      metaSet(db, 'embed_space_identity', identity);
+    } catch (error) {
+      warn(`vector space reconciliation failed: ${error?.message ?? error}`);
+    }
+  })();
+
+  let backfillRunning = false;
+  const backfillEmbeddings = async () => {
+    if (backfillRunning || !embedder.available) return;
+    const pending = db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE embedding IS NULL AND is_deleted = 0').get()?.c ?? 0;
+    const pendingEpi = db.prepare('SELECT COUNT(*) c FROM episodic_memories WHERE embedding IS NULL AND is_deleted = 0').get()?.c ?? 0;
+    if (pending + pendingEpi === 0) return;
+    backfillRunning = true;
+    try {
+      const embedBlobs = async () => {
+        // Semantic rows embed `key + value`; episodic rows embed their text.
+        const semRows = db.prepare(
+          'SELECT key, value_json FROM semantic_memory WHERE embedding IS NULL AND is_deleted = 0 LIMIT 8',
+        ).all();
+        for (const row of semRows) {
+          const vec = await embedder.tryEmbed(`${row.key} ${row.value_json}`, PRIORITY_BULK);
+          if (vec) {
+            db.prepare('UPDATE semantic_memory SET embedding = ? WHERE key = ?')
+              .run(packVector(vec), row.key);
+            semantic.invalidate(row.key);
+          }
+        }
+        const epiRows = db.prepare(
+          'SELECT id, text FROM episodic_memories WHERE embedding IS NULL AND is_deleted = 0 LIMIT 8',
+        ).all();
+        for (const row of epiRows) {
+          const vec = await embedder.tryEmbed(row.text, PRIORITY_BULK);
+          if (vec) {
+            db.prepare('UPDATE episodic_memories SET embedding = ? WHERE id = ?')
+              .run(packVector(vec), row.id);
+            episodic.invalidateVectors();
+          }
+        }
+        const left = db.prepare('SELECT COUNT(*) c FROM semantic_memory WHERE embedding IS NULL AND is_deleted = 0').get()?.c ?? 0;
+        const leftEpi = db.prepare('SELECT COUNT(*) c FROM episodic_memories WHERE embedding IS NULL AND is_deleted = 0').get()?.c ?? 0;
+        return left + leftEpi;
+      };
+      let remaining = await embedBlobs();
+      if (remaining > 0) log(`embedding backfill running; ${remaining} record(s) without vectors`);
+      while (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 200)); // bulk duty pacing
+        remaining = await embedBlobs();
+      }
+      if (remaining === 0 && startupCache.dirty) markStartupDirty();
+    } catch (error) {
+      warn(`embedding backfill failed: ${error?.message ?? error}`);
+    } finally {
+      backfillRunning = false;
+    }
+  };
 
   ctx.systemPrompt.section({
     name: 'kirocrew-memory',
@@ -316,6 +391,11 @@ export async function apply(ctx, config) {
     const removed = files.pruneHistory(config.historyMaxDays ?? 365);
     if (removed > 0) log(`pruned ${removed} history file(s) past the retention window`);
   }, 60 * 60_000));
+
+  // Embedding backfill sweep: paced, bulk-priority, only while rows lack vectors.
+  disposers.push(ctx.timer.interval(() => {
+    void backfillEmbeddings();
+  }, 30_000));
 
   // First build so new sessions see memory immediately after activation.
   void refreshStartupBlock();

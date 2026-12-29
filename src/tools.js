@@ -220,7 +220,7 @@ export function defineMemoryTools({ semantic, episodic, lessons, pinned, files, 
           `projects.md: ${projects} chars (cap 6,400)`,
           `History: 14 days full / 60 summarized / 180 counted / files pruned after 365 days`,
           `Decay: rate ${episodic.decayRateFor('[]')} per day (score = cosine × (0.7 + 0.3×importance) × e^(−rate×days))`,
-          `Embeddings: ${semantic.embedder.provider} (dim ${semantic.embedder.dim})`,
+          `Embeddings: ${semantic.embedder.mode === 'semantic' ? 'semantic (Qwen3-Embedding-0.6B, deployed model file)' : 'lexical (lightweight; deploy the model file per docs/DEPLOY.md for semantic recall)'} (dim ${semantic.embedder.dim})`,
         ];
         return lines.join('\n');
       },

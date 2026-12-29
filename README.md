@@ -85,6 +85,24 @@ Transport: the Host registers `/memory-api` (GET reads) and
 (`connection.requestRejection`) — so a random web page or an
 unauthenticated local process can neither read nor mutate memory.
 
+## Semantic embedding: one model file, two deployment shapes
+
+The plugin binds to **one** model — the multilingual **Qwen3-Embedding-0.6B**
+GGUF (dim 1024), exactly what KiroCrew ships — and picks its mode purely by
+that file's presence:
+
+- **Full deployment** = the plugin package + the model file (dropped in
+  `<pluginDir>/models/`, the store's `models/`, or via `embedModelPath`):
+  llama.cpp runs it in-process — `meaning` recall, cross-language queries
+  and semantic dedup, text never leaves the machine.
+- **Lightweight deployment** = the package alone: deterministic hashed
+  lexical vectors, zero dependencies and zero network; `meaning`
+  /cross-language degrade, everything else behaves identically.
+
+No provider switching, no downloads: provisioning is placing one file
+(see [docs/DEPLOY.md](docs/DEPLOY.md)). A model identity change clears
+stored vectors once and a paced background sweep re-embeds every record.
+
 ## Installation
 
 **Plugins → Add plugin** and pick this directory, or:

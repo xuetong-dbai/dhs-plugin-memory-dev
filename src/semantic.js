@@ -75,6 +75,11 @@ export class SemanticLayer {
     this._vectors.delete(key);
   }
 
+  /** Drop the whole resident vector cache (model/space change). */
+  clearVectorCache() {
+    this._vectors.clear();
+  }
+
   async _rowVector(row) {
     if (!row.embedding) return null;
     if (this._vectors.has(row.key)) return this._vectors.get(row.key);
