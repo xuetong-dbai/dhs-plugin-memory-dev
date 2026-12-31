@@ -85,7 +85,11 @@ Transport: the Host registers `/memory-api` (GET reads) and
 `/memory-api/mutate` (POST writes). Both run the same trust gate as the
 `/api` bridge — the Host/Origin fence plus an authenticated browser Peer
 (`connection.requestRejection`) — so a random web page or an
-unauthenticated local process can neither read nor mutate memory.
+unauthenticated local process can neither read nor mutate memory. The
+route shapes adapt to the host generation at registration: raw
+`{ kind: 'exact', path, handler(req, res) }` on webServer 0.2.x hosts, the
+fetch-Request/Response `resource` route on other generations, with
+`apiRouteStyle` to pin the transport explicitly.
 
 ## Semantic embedding: one model file, two deployment shapes
 
@@ -139,6 +143,7 @@ web composition.
         injectMemory: true
         injectLessons: true
         injectActivity: true
+        apiRouteStyle: auto            # auto | raw | resource — webServer route generation
 ```
 
 Consolidation model calls use the calling agent's provider/model by default;

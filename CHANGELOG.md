@@ -3,6 +3,46 @@
 All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] - 2026-12-31
+
+### Added
+
+- **Dual-generation webServer route adaptation.** The management API now
+  auto-detects the host's route API at registration: raw
+  `{ kind: 'exact' | 'prefix', path, handler(req, res) }` for
+  `@deepseek-ai/dsh-host-webserver` 0.2.x hosts, and the original
+  fetch-Request/Response `{ kind: 'handler' | 'resource', path,
+  resource(request) → Response }` (WebResourceRoute) shapes, preserved
+  verbatim, for the generation the plugin was first adapted to. New
+  `apiRouteStyle` config (`auto` default, `raw`, `resource`) pins the
+  transport when detection needs help. The op dispatch is shared; only the
+  transport envelope differs, so behavior on either host generation matches
+  its original contract.
+- 7 further API tests covering the resource transport and mode overrides
+  (20 total in `test/api.test.mjs`).
+
+## [1.1.2] - 2026-12-31
+
+### Fixed
+
+- **Management API answers the installed host's route contract.** The
+  webServer routes now register raw `{ kind: 'exact', path, handler(req, res) }`
+  entries — the shape `@deepseek-ai/dsh-host-webserver` 0.2.1-rc.3 dispatches —
+  instead of the fetch-Request/Response `resource` style, which the dispatcher
+  matches but cannot call (the route object carries no `.handler`), turning
+  every `/memory-api` request into the listener's bare HTTP 400 fallback. The
+  sidebar management page loads again. Reads keep the same trust gate as the
+  /api bridge (`connection.requestRejection` on the raw request), add a 405
+  method guard, and facade failures now answer 500 JSON instead of falling
+  into the dispatcher's 400.
+
+### Added
+
+- 13 API contract tests (`test/api.test.mjs`) over a faithful mock of the
+  installed webserver's `register`/`match` dispatch and raw req/res — the
+  regression host injects no `webServer`, so this layer was previously
+  untested and the 400 shipped unnoticed.
+
 ## [1.1.1] - 2026-12-30
 
 ### Fixed
@@ -53,7 +93,7 @@ Parity alignment with KiroCrew's injection cadence and consolidation inputs.
   timed-out label call skips the routed items for that pass; set
   `kindRouting: off` to write everything unfiltered.
 - **Consolidation transcript now records tool calls.** Assistant rows carry
-  the tools used (`[tools: 閳ヮ泝` in the prompt), so the consolidator sees what
+  the tools used (`[tools: a, b]` in the prompt), so the consolidator sees what
   was done, not only what was said (KiroCrew
   `history_consolidation_span.py:207-221`).
 
@@ -67,10 +107,10 @@ attribution).
 
 - Six memory layers: `preferences.md` / `projects.md` documents, tiered
   daily history (14/60/180-day render decay, 365-day prune), semantic
-  facts (hybrid 0.6璺痗osine + 0.4璺痥eyword search, 0.8 confidence gate,
+  facts (hybrid 0.6·cosine + 0.4·keyword search, 0.8 confidence gate,
   exact 0.1 conflict gap, user-explicit priority), episodic memories
-  (two-stage cosine gate, `cosine鑴?0.7+0.3璺痠mportance)璺痚^(閳姰ate璺痙ays)`
-  decay, MMR 浣?0.6 rerank, 0.88 dedup, 10,000-entry cap), and learned
+  (two-stage cosine gate, `cosine×(0.7+0.3·importance)·e^(−rate·days)`
+  decay, MMR (λ=0.6) rerank, 0.88 dedup, 10,000-entry cap), and learned
   lessons (`lesson.<md5>` keys, substring/topic/cosine dedup, tiers,
   origin gates, two-tier injection).
 - Two-path conversation consolidation: 30-message preferences path with
@@ -80,8 +120,8 @@ attribution).
 - Eight agent tools: `memory_recall` (auto/words/meaning/exact/latest/
   browse), `memory_list`, `memory_get`, `memory_write`, `memory_forget`,
   `learn_add`, `pinned_memory`, `memory_stats`.
-- Per-message injections: episodic top-8 (閳?,000 chars) and per-turn
-  lessons top-up (閳? rules, 閳?,000 chars) via `agent/pre-step`.
+- Per-message injections: episodic top-8 (≤3,000 chars) and per-turn
+  lessons top-up (≤3 rules, ≤2,000 chars) via `agent/pre-step`.
 - Session-start memory block as a system-prompt section, refreshed in the
   background.
 - Pinned memory with the 30,000-character budget, starter-pin priority,
