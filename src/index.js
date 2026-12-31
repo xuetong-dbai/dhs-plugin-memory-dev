@@ -67,6 +67,9 @@ Config.validate = function validate(value) {
   if (input.semanticKeys !== undefined && !Array.isArray(input.semanticKeys)) {
     throw new TypeError('kirocrew-memory: semanticKeys must be an array of strings');
   }
+  if (input.apiRouteStyle !== undefined && !['auto', 'raw', 'resource'].includes(input.apiRouteStyle)) {
+    throw new TypeError('kirocrew-memory: apiRouteStyle must be one of auto | raw | resource');
+  }
   return { ...input };
 };
 // Standard Schema interface (the loader calls Config['~standard'].validate).
@@ -219,7 +222,7 @@ export async function apply(ctx, config) {
     const facade = createManagementFacade({
       db, semantic, episodic, lessons, files, pinned, config, log: warn, dataDir,
     });
-    const api = createMemoryApi(facade, { webServer: ctx.webServer, connection: ctx.connection, log: warn });
+    const api = createMemoryApi(facade, { webServer: ctx.webServer, connection: ctx.connection, log: warn, apiRouteStyle: config.apiRouteStyle });
     disposers.push(api.register());
   }
 
