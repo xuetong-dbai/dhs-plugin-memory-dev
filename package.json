@@ -1,7 +1,7 @@
 {
     "name":  "dsh-kirocrew-memory",
-    "version":  "1.1.1",
-    "description":  "Six-layer persistent memory for DeepSeek Harness, reproduced from KiroCrew: preferences, projects, tiered daily history, semantic facts with confidence gating, episodic memories with time decay and MMR reranking, learned lessons with origin gates; two-path conversation consolidation, six-mode recall, per-message context injection, pinned memory, and an integrated sidebar management panel. Optional built-in multilingual semantic embedding (Qwen3-Embedding-0.6B via a deployable llama.cpp runtime 鈥?see docs/DEPLOY.md).",
+    "version":  "1.2.0",
+    "description":  "Six-layer persistent memory for DeepSeek Harness, reproduced from KiroCrew: preferences, projects, tiered daily history, semantic facts with confidence gating, episodic memories with time decay and MMR reranking, learned lessons with origin gates; two-path conversation consolidation, six-mode recall, per-message context injection, pinned memory, and an integrated sidebar management panel. Optional built-in multilingual semantic embedding (Qwen3-Embedding-0.6B via a deployable llama.cpp runtime — see docs/DEPLOY.md).",
     "license":  "Apache-2.0",
     "keywords":  [
                      "deepseek-harness",
