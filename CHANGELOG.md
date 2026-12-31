@@ -19,7 +19,13 @@ All notable changes to this plugin are documented here. The format follows
   transport envelope differs, so behavior on either host generation matches
   its original contract.
 - 7 further API tests covering the resource transport and mode overrides
-  (20 total in `test/api.test.mjs`).
+  (24 total in `test/api.test.mjs`).
+
+### Fixed
+
+- Both write handlers require POST and return 405 with Allow for other methods.
+  Malformed JSON returns 400. Storage failures are logged and return 500
+  without exposing internal error details to the client.
 
 ## [1.1.2] - 2026-12-31
 

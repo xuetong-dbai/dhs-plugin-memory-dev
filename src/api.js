@@ -112,12 +112,6 @@ export function createMemoryApi(facade, { webServer, connection, log, apiRouteSt
     return dispatchReadOp(searchParams, facade);
   }
 
-  async function mutateCore(request) {
-    const body = JSON.parse(await readBody(request));
-    const result = await facade.mutate(body);
-    return { status: result?.error ? 400 : 200, payload: result, action: body?.action };
-  }
-
   // ── raw transport (webserver 0.2.x: exact/prefix + handler(req, res)) ────
 
   function sendJson(response, status, payload) {
@@ -153,19 +147,24 @@ export function createMemoryApi(facade, { webServer, connection, log, apiRouteSt
       sendJson(response, 401, { error: 'unauthorized' });
       return;
     }
-    let core;
+    if (request.method !== 'POST') {
+      response.setHeader('Allow', 'POST');
+      sendJson(response, 405, { error: 'method not allowed' });
+      return;
+    }
+    let body;
     try {
-      core = await mutateCore(request);
-    } catch (error) {
-      // invalid JSON body, oversized body — the mutate write itself never ran
+      body = JSON.parse(await readBody(request));
+    } catch {
       sendJson(response, 400, { error: 'invalid JSON body' });
       return;
     }
     try {
-      sendJson(response, core.status, core.payload);
+      const result = await facade.mutate(body);
+      sendJson(response, result?.error ? 400 : 200, result);
     } catch (error) {
-      log(`mutate ${core.action} failed: ${error?.message ?? error}`);
-      sendJson(response, 500, { error: String(error?.message ?? error) });
+      log(`mutate ${body?.action} failed: ${error?.message ?? error}`);
+      sendJson(response, 500, { error: 'memory mutation failed' });
     }
   }
 
@@ -201,31 +200,6 @@ export function createMemoryApi(facade, { webServer, connection, log, apiRouteSt
     return Response.json(payload, { status });
   }
 
-  async function mutateResource(request, response) {
-    const json = (status, body) => {
-      response.statusCode = status;
-      response.setHeader('content-type', 'application/json; charset=utf-8');
-      response.end(JSON.stringify(body));
-    };
-    if (rejectionStatus(request) !== undefined) {
-      json(401, { error: 'unauthorized' });
-      return;
-    }
-    let core;
-    try {
-      core = await mutateCore(request);
-    } catch {
-      json(400, { error: 'invalid JSON body' });
-      return;
-    }
-    try {
-      json(core.status, core.payload);
-    } catch (error) {
-      log(`mutate ${core.action} failed: ${error?.message ?? error}`);
-      json(500, { error: String(error?.message ?? error) });
-    }
-  }
-
   function registerResource() {
     const disposers = [];
     disposers.push(webServer.register({
@@ -236,7 +210,7 @@ export function createMemoryApi(facade, { webServer, connection, log, apiRouteSt
     disposers.push(webServer.register({
       kind: ResourceRouteKind.HANDLER,
       path: '/memory-api/mutate',
-      handler: (request, response) => mutateResource(request, response),
+      handler: (request, response) => mutateRaw(request, response),
     }));
     log('memory management API registered at /memory-api (resource routes)');
     return () => { for (const disposer of disposers) { try { disposer?.(); } catch { /* best effort */ } } };

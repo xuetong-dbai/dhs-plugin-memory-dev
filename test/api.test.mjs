@@ -365,3 +365,38 @@ test('apiRouteStyle override forces the mode in both directions', () => {
     assert.equal(typeof readRoute.handler, 'function');
   } finally { forcedRaw.dispose(); }
 });
+
+for (const [mode, createHost] of [['raw', makeWebServer], ['resource', makeResourceHost]]) {
+  function mutationFixture(t) {
+    const server = createHost();
+    let calls = 0;
+    const { logs, dispose } = setup({ webServer: server, facade: stubFacade({
+      async mutate() { calls++; throw new Error('db locked'); },
+    }) });
+    t.after(dispose);
+    const router = mode === 'raw' ? server : { match: path => server.routes.get(path) };
+    const send = (method, body) => dispatch(router, makeReq({ method, url: '/memory-api/mutate' }), makeRes(), body);
+    return { send, logs, calls: () => calls };
+  }
+
+  test(mode + ': malformed JSON and storage errors have distinct responses', async t => {
+    const { send, logs, calls } = mutationFixture(t);
+    assert.equal((await send('POST', '{')).statusCode, 400);
+    assert.equal(calls(), 0);
+    const res = await send('POST', '{"action":"write_fact"}');
+    assert.equal(res.statusCode, 500);
+    assert.equal(calls(), 1);
+    assert.doesNotMatch(res.body, /db locked|invalid JSON/);
+    assert.ok(logs.some(line => line.includes('write_fact failed: db locked')));
+  });
+
+  test(mode + ': reject non-POST mutations before dispatch', async t => {
+    const { send, calls } = mutationFixture(t);
+    for (const method of ['GET', 'PUT', 'DELETE', 'PATCH', 'HEAD']) {
+      const res = await send(method, '{}');
+      assert.equal(res.statusCode, 405);
+      assert.equal(res.headers.allow, 'POST');
+    }
+    assert.equal(calls(), 0);
+  });
+}
